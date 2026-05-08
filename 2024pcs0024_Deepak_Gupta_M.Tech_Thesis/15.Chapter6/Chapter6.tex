@@ -1,0 +1,103 @@
+\chapter{Experimental Setup}
+\label{Setup:chap:chap6}
+\graphicspath{{15.Chapter6/Images/}}
+
+This chapter pins down the empirical setting in which FIP-FL is run: which datasets we use, how the data is split among the clients, what attack the adversary mounts, which numbers we look at, and the implementation and hardware stack that the experiments actually live on.
+
+\section{Datasets}
+\label{sec:setup-datasets}
+
+The evaluation grid runs on two benchmarks --- one image task and one intrusion-detection task. The high-level statistics are listed in Table~\ref{tab:datasets}.
+
+\begin{table}[H]
+\centering
+\caption{Datasets used in the evaluation of FIP-FL.}
+\label{tab:datasets}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Dataset} & \textbf{Modality} & \textbf{Classes} & \textbf{Features} & \textbf{Samples} \\
+\midrule
+MNIST           & Image   & 10 & $784$ & $60{,}000 / 10{,}000$ \\
+KDDCup99        & Tabular & 5  & $41$  & $\approx 494$K ($10\%$) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent\textbf{MNIST.} The MNIST corpus has $60{,}000$ training and $10{,}000$ test grayscale images at $28\times28$, labelled over the digits $\{0,1,\ldots,9\}$. Every image is flattened to a $784$-dimensional vector and rescaled into the unit interval. The same dataset is the headline benchmark in Yazdinejad et al.~\cite{yazdinejad2024robust}, which makes it the direct comparison point against the auditor-based baseline.
+
+\noindent\textbf{KDDCup99.} KDDCup99 is the canonical network-intrusion benchmark. The full archive contains around $4.9$ million labelled connection records; the experiments here use the standard $10\%$ subset, which is roughly $494{,}000$ records. Each record exposes $41$ features mixing traffic counters and protocol flags, and the labels are collapsed into five classes --- \textsc{Normal}, \textsc{DoS}, \textsc{Probe}, \textsc{R2L} and \textsc{U2R}. Categorical fields are one-hot encoded and every feature is standardised. The class distribution is strongly imbalanced, which is exactly what makes this dataset a useful stress test: it forces the audit to behave even when the priors are far from uniform.
+
+\noindent\textbf{Model architecture.} For both datasets the model is a single-layer softmax logistic-regression classifier. This is the same model used by the SenSys 2026 poster and the same one used in the auditor-based baseline. Its parameter dimension is $d=(\text{input dim})\cdot C+C$, including the bias terms. Two reasons lie behind keeping the model small. First, Paillier encryption stays tractable at $\lambda=1024$ bits when $d$ is in the low thousands. Second, the convex $L$-smooth assumption used in Theorem~\ref{thm:fip-convergence} is genuinely satisfied for a softmax logistic classifier, whereas it would be only an approximation for a deep network.
+
+\section{Data Partitioning}
+\label{sec:setup-partition}
+
+Each dataset is sliced into $N=10$ disjoint client shards, and I run the experiments under two partition regimes. In the IID regime the training set is shuffled once and dealt out into equal-sized shards, so each client ends up with roughly $|\mathcal{D}_{\text{train}}|/N$ samples and the expected label histogram on every shard matches the global one.
+
+For the non-IID regime I use label skew. With a $C$-class task, client $i$ gets a primary label set $\mathcal{L}_{i}\subset\{0,1,\ldots,C-1\}$ of size $\lceil C/2\rceil$, and the overlap between successive clients is $\lfloor C/4\rfloor$. The actual sample assignment then follows an $80/20$ split: $80\%$ of a client's data is drawn from its primary labels and the remaining $20\%$ is drawn from the full training set, which keeps a thin slice of every class on every shard. This mirrors the SenSys 2026 evaluation protocol and is close to the non-IID setting of Yazdinejad et al.~\cite{yazdinejad2024robust}. The point of this design is that it is difficult on purpose --- honest clients can disagree about the descent direction without being malicious, and the audit therefore has to tolerate that heterogeneity rather than treat collinearity as the only signal of honesty.
+
+\section{Attack Models}
+\label{sec:setup-attacks}
+
+Two pre-training label-flipping attacks make up the empirical sweep. Neither needs the adversary to know anything about Paillier or about the FIP-FL audit logic; both are plain data-side manipulations.
+
+\noindent\textbf{Untargeted label flipping.} A malicious client relabels each local sample by a fixed cyclic offset,
+\begin{equation}
+    y_{k}^{(i,\,\text{mal})} \;=\; (y_{k}^{(i)} + \kappa) \bmod C .
+\end{equation}
+On MNIST I take $\kappa=5$, which gives a no-fixed-point permutation of the ten digits, and on KDDCup99 I take $\kappa=2$ because the task only has five classes. The aim of this attack is to drag overall accuracy down by pulling each malicious client's local gradient toward a deliberately wrong classification objective.
+
+\noindent\textbf{Targeted label flipping.} A malicious client touches only a single source class $c_s$ and remaps it to a chosen target class $c_t$,
+\begin{equation}
+    y_{k}^{(i,\,\text{mal})} \;=\; \begin{cases}
+        c_{t} & \text{if } y_{k}^{(i)} = c_{s}, \\
+        y_{k}^{(i)} & \text{otherwise.}
+    \end{cases}
+\end{equation}
+On MNIST the chosen source--target pair is $(c_s,c_t)=(0,7)$, and on KDDCup99 I use the analogous pair drawn from the two classes that dominate in the skew regime. The point of this attack is to break one semantic class while leaving overall accuracy looking reasonable, so the relevant diagnostic metric is the target-class accuracy rather than the overall one.
+
+\noindent\textbf{Malicious-client rates.} For every combination of dataset, partition and attack type, the malicious-client fraction is swept over $f/N\in\{10\%,20\%,30\%,50\%\}$. The $50\%$ row is the most demanding stress test, sitting right at the boundary that majority-based aggregation can in principle survive.
+
+\section{Evaluation Metrics}
+\label{sec:setup-metrics}
+
+The thesis tracks five numbers throughout the experiments. Three of them measure utility on held-out data, and the remaining two measure how well the verifier separates malicious from honest clients.
+
+\noindent\textbf{Target accuracy ($T_{\text{acc}}$).} The accuracy restricted to test samples that belong to the targeted source class $c_s$,
+\begin{equation}
+    T_{\text{acc}} \;=\; \frac{|\{(x, y) \in \mathcal{D}_{\text{test}} : y = c_{s},\; \hat{f}(x) = c_{s}\}|}{|\{(x, y) \in \mathcal{D}_{\text{test}} : y = c_{s}\}|}.
+\end{equation}
+A targeted attack that succeeds will pull this value down; a defence that works keeps it close to the undefended-clean baseline. For the untargeted runs I just use class $0$ as the fixed diagnostic reference class so that $T_{\text{acc}}$ is comparable across rows.
+
+\noindent\textbf{Other-label accuracy ($O_{\text{acc}}$).} The accuracy on every test sample whose label is not the targeted source class,
+\begin{equation}
+    O_{\text{acc}} \;=\; \frac{|\{(x, y) \in \mathcal{D}_{\text{test}} : y \neq c_{s},\; \hat{f}(x) = y\}|}{|\{(x, y) \in \mathcal{D}_{\text{test}} : y \neq c_{s}\}|}.
+\end{equation}
+Reading $T_{\text{acc}}$ together with $O_{\text{acc}}$ is what lets us tell targeted damage apart from collateral damage on the rest of the task.
+
+\noindent\textbf{Overall accuracy ($\text{ACC}$).} The plain test accuracy across all classes,
+\begin{equation}
+    \text{ACC} \;=\; \frac{|\{(x, y) \in \mathcal{D}_{\text{test}} : \hat{f}(x) = y\}|}{|\mathcal{D}_{\text{test}}|}.
+\end{equation}
+This is the headline utility number for the untargeted attack runs.
+
+\noindent\textbf{True positive rate (TPR).} The fraction of malicious clients that the FIP-FL audit actually rejects,
+\begin{equation}
+    \mathrm{TPR} \;=\; \frac{|\{i : \text{client } i \text{ is malicious and is rejected}\}|}{|\{i : \text{client } i \text{ is malicious}\}|}.
+\end{equation}
+A higher TPR means tighter detection. In particular, $\mathrm{TPR}=1.00$ means that not a single malicious client slipped past the audit in that round.
+
+\noindent\textbf{False positive rate (FPR).} The fraction of honest clients that the audit nevertheless throws out,
+\begin{equation}
+    \mathrm{FPR} \;=\; \frac{|\{i : \text{client } i \text{ is honest and is rejected}\}|}{|\{i : \text{client } i \text{ is honest}\}|}.
+\end{equation}
+FPR is the price we pay for filtering. All five metrics are averaged across three independent seeds, and the standard deviation is reported only when it goes above $0.5$ percentage points; otherwise it is small enough to leave out without losing information.
+
+\section{Implementation and Hardware}
+\label{sec:setup-impl}
+
+The whole stack is written in Python~3. Linear algebra is handled by \texttt{NumPy}, the dataset loaders and feature pipelines are taken from \texttt{scikit-learn}, and the Paillier encryption layer is the \texttt{phe} library at a $1024$-bit modulus. The FIP Verifier and the Aggregation Server live as two separate Python processes that talk to each other through in-memory queues, and the $N$ clients are simulated as worker processes around them. Homomorphic encryption and the homomorphic inner-product loop are both parallelised through \texttt{multiprocessing}.
+
+Unless something else is specified explicitly, the runs use $R=300$ rounds, batch size $B=50$, local epochs $E=1$, learning rate $\eta=0.01$, fixed-point scale $s=10{,}000$, direction threshold $\epsilon_{\mathrm{dir}}=0$, MAD multiplier $\gamma_{\mathrm{mad}}=5$, stability floor $\varepsilon=10^{-6}$, and reference momentum $\beta=0.80$. The adaptive lower-floor ratio $\alpha(\rho)$ takes the values $0.55$, $0.50$, $0.40$, $0.30$ as the attack-rate band climbs.
+
+The wall-clock numbers reported in Chapter~\ref{Comparison:chap:chap8} were measured on a workstation with a $25$-core CPU, $128$~GB of RAM, and a Linux-based OS. The $13\times$ speed-up that the abstract mentions is specifically measured on the Phase~II homomorphic inner-product step, comparing the parallel build against a naive single-core run.

@@ -1,0 +1,30 @@
+\chapter{Background and Motivation}
+\label{Background:chap:chap2}
+\graphicspath{{11.Chapter2/Images/}}
+
+\section{Federated Learning and FedAvg}
+
+Take $N$ clients. Client $i$ holds private data $\mathcal{D}_i=\{(x_k^{(i)},y_k^{(i)})\}_{k=1}^{n_i}$, and the total sample count is $n=\sum_i n_i$. The federated objective is then the size-weighted empirical risk
+\begin{equation}
+    F(\mathbf{w})=\sum_{i=1}^{N}\frac{n_i}{n}F_i(\mathbf{w}),\qquad
+    F_i(\mathbf{w})=\frac{1}{n_i}\sum_{k=1}^{n_i}\ell(f_{\mathbf{w}}(x_k^{(i)}),y_k^{(i)}).
+\end{equation}
+The FedAvg algorithm of McMahan et al.~\cite{mcmahan2017communication} attacks this objective in the obvious way: send $\mathbf{w}^{(t)}$ down to every client, let each client run local SGD on its own shard, and average back what comes up. Writing the descent direction submitted by client $i$ as $\Delta\boldsymbol{\theta}_i^{(t)}=\mathbf{w}^{(t)}-\mathbf{w}_i^{(t+1)}$, the server step boils down to
+\begin{equation}
+    \mathbf{w}^{(t+1)}=\mathbf{w}^{(t)}-\sum_{i=1}^{N}\frac{n_i}{n}\Delta\boldsymbol{\theta}_i^{(t)}.
+\end{equation}
+So the server is left with a coordinate-wise weighted sum, and the raw samples themselves never have to move.
+
+\section{IID and Non-IID Federations}
+
+The cleanest analyses of FedAvg sit on the assumption that the client shards are IID draws from one distribution. Practical federations rarely look like that. Different users, different hospitals, and different network sites see very different label mixes and feature patterns. The non-IID flavour I work with in this thesis is label skew: each client gets a chosen subset of the labels, with a controlled amount of overlap with its neighbours. Once that skew is in place, the local objectives $F_i$ stop tracking the global $F$ closely, and even the honest gradients can pull in noticeably different directions. The defence has to reject the malicious deviation without confusing it with this legitimate heterogeneity.
+
+\section{Privacy-Preserving Federated Learning}
+
+Plain gradients are not the watertight secret one might assume. A server with the gradients in hand can reconstruct training samples, infer membership, or recover distributional properties of the underlying data~\cite{zhu2019deep}. PPFL closes this update channel through three broad routes. Differential privacy clips the updates and injects calibrated noise; it works, but it costs accuracy and the noise can resemble what an adversary would inject anyway. Secure aggregation~\cite{bonawitz2017practical} hides each individual update inside a sum; the server then sees only the aggregate, which is too late if one wants to reject a single bad client. Homomorphic encryption lets the server do arithmetic on the ciphertexts directly --- Paillier~\cite{paillier1999public} supports encrypted addition and multiplication by a plaintext scalar, while BFV and CKKS~\cite{cheon2017homomorphic} pack richer operations at noticeably higher cost.
+
+I chose Paillier as the cryptographic backbone for FIP-FL because the verification step the thesis needs is itself linear: we want to score each encrypted update against a plaintext reference direction by an inner product. Going down this route avoids both differential-privacy noise and the peer-to-peer co-ordination that secure-aggregation protocols typically need, and the encrypted work stays linear in the model dimension.
+
+\section{Poisoning Attack Taxonomy}
+
+In principle a Byzantine client can send any syntactically valid update~\cite{bhagoji2019analyzing}. The empirical grid in this thesis focuses on two label-flipping attacks. The \emph{untargeted} attack relabels every local sample by a fixed cyclic offset and aims to drag overall accuracy down. The \emph{targeted} attack does something more surgical: it remaps just one source class to one target class, with the goal of breaking that specific inference case while keeping the rest of the task looking healthy. Other Byzantine moves --- sign flipping, scaling attacks, model replacement and backdoor planting~\cite{bagdasaryan2020backdoor}, and collusion --- are not part of the experimental sweep, but they are exactly what motivate the direction and magnitude components of the FIP-FL audit.

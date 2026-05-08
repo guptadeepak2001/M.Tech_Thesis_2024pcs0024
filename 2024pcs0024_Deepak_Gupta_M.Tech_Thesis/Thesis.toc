@@ -1,0 +1,72 @@
+\contentsline {chapter}{List of Publications}{xi}{Doc-Start}%
+\contentsline {chapter}{Abstract}{xiii}{Item.1}%
+\contentsline {chapter}{List of Figures}{xvii}{chapter*.1}%
+\contentsline {chapter}{List of Tables}{xix}{chapter*.2}%
+\contentsline {chapter}{List of Abbreviations}{xxi}{chapter*.3}%
+\contentsline {chapter}{\numberline {1}Introduction}{1}{chapter.1}%
+\contentsline {section}{\numberline {1.1}Background and Context}{1}{section.1.1}%
+\contentsline {section}{\numberline {1.2}The Research Gap}{1}{section.1.2}%
+\contentsline {section}{\numberline {1.3}Research Objectives and Contributions}{2}{section.1.3}%
+\contentsline {chapter}{\numberline {2}Background and Motivation}{5}{chapter.2}%
+\contentsline {section}{\numberline {2.1}Federated Learning and FedAvg}{5}{section.2.1}%
+\contentsline {section}{\numberline {2.2}IID and Non-IID Federations}{5}{section.2.2}%
+\contentsline {section}{\numberline {2.3}Privacy-Preserving Federated Learning}{6}{section.2.3}%
+\contentsline {section}{\numberline {2.4}Poisoning Attack Taxonomy}{6}{section.2.4}%
+\contentsline {chapter}{\numberline {3}Literature Survey}{9}{chapter.3}%
+\contentsline {section}{\numberline {3.1}Robust Aggregation Rules}{9}{section.3.1}%
+\contentsline {section}{\numberline {3.2}Detection-Based Defences}{9}{section.3.2}%
+\contentsline {section}{\numberline {3.3}Auditor-Based PPFL Baseline}{10}{section.3.3}%
+\contentsline {section}{\numberline {3.4}Positioning of FIP-FL}{10}{section.3.4}%
+\contentsline {chapter}{\numberline {4}Preliminaries}{13}{chapter.4}%
+\contentsline {section}{\numberline {4.1}Notation}{13}{section.4.1}%
+\contentsline {section}{\numberline {4.2}The Paillier Cryptosystem}{13}{section.4.2}%
+\contentsline {section}{\numberline {4.3}Functional Inner Product}{14}{section.4.3}%
+\contentsline {section}{\numberline {4.4}Robust Statistics}{15}{section.4.4}%
+\contentsline {section}{\numberline {4.5}System and Threat Model}{15}{section.4.5}%
+\contentsline {section}{\numberline {4.6}Security and Privacy Goals}{16}{section.4.6}%
+\contentsline {chapter}{\numberline {5}Proposed Framework: FIP-FL}{17}{chapter.5}%
+\contentsline {section}{\numberline {5.1}System Architecture}{17}{section.5.1}%
+\contentsline {section}{\numberline {5.2}System Setup and Key Distribution}{19}{section.5.2}%
+\contentsline {section}{\numberline {5.3}Per-Round Protocol}{21}{section.5.3}%
+\contentsline {subsection}{\numberline {5.3.1}Phase I: Local Training and Encrypted Update Generation}{22}{subsection.5.3.1}%
+\contentsline {subsection}{\numberline {5.3.2}Phase II: Homomorphic FIP Score Computation}{24}{subsection.5.3.2}%
+\contentsline {subsection}{\numberline {5.3.3}Phase III: Two-Stage Geometric Audit}{26}{subsection.5.3.3}%
+\contentsline {subsection}{\numberline {5.3.4}Phase IV: Secure Aggregation}{28}{subsection.5.3.4}%
+\contentsline {subsection}{\numberline {5.3.5}Phase V: Reference Update and Model Distribution}{29}{subsection.5.3.5}%
+\contentsline {section}{\numberline {5.4}Theoretical Analysis}{31}{section.5.4}%
+\contentsline {subsection}{\numberline {5.4.1}Gradient Privacy}{32}{subsection.5.4.1}%
+\contentsline {subsection}{\numberline {5.4.2}Attack Resilience}{32}{subsection.5.4.2}%
+\contentsline {subsection}{\numberline {5.4.3}Convergence Guarantee}{33}{subsection.5.4.3}%
+\contentsline {chapter}{\numberline {6}Experimental Setup}{35}{chapter.6}%
+\contentsline {section}{\numberline {6.1}Datasets}{35}{section.6.1}%
+\contentsline {section}{\numberline {6.2}Data Partitioning}{36}{section.6.2}%
+\contentsline {section}{\numberline {6.3}Attack Models}{37}{section.6.3}%
+\contentsline {section}{\numberline {6.4}Evaluation Metrics}{37}{section.6.4}%
+\contentsline {section}{\numberline {6.5}Implementation and Hardware}{39}{section.6.5}%
+\contentsline {chapter}{\numberline {7}Results and Analysis}{41}{chapter.7}%
+\contentsline {section}{\numberline {7.1}Non-IID Partition, Untargeted Attacks}{41}{section.7.1}%
+\contentsline {subsection}{\numberline {7.1.1}MNIST}{41}{subsection.7.1.1}%
+\contentsline {subsection}{\numberline {7.1.2}KDDCup99}{42}{subsection.7.1.2}%
+\contentsline {paragraph}{Observations.}{42}{section*.7}%
+\contentsline {section}{\numberline {7.2}Non-IID Partition, Targeted Attacks}{42}{section.7.2}%
+\contentsline {subsection}{\numberline {7.2.1}MNIST}{43}{subsection.7.2.1}%
+\contentsline {subsection}{\numberline {7.2.2}KDDCup99}{44}{subsection.7.2.2}%
+\contentsline {paragraph}{Observations.}{44}{section*.11}%
+\contentsline {section}{\numberline {7.3}IID Partition, Untargeted Attacks}{45}{section.7.3}%
+\contentsline {subsection}{\numberline {7.3.1}MNIST}{45}{subsection.7.3.1}%
+\contentsline {subsection}{\numberline {7.3.2}KDDCup99}{45}{subsection.7.3.2}%
+\contentsline {paragraph}{Observations.}{45}{section*.15}%
+\contentsline {section}{\numberline {7.4}IID Partition, Targeted Attacks}{46}{section.7.4}%
+\contentsline {subsection}{\numberline {7.4.1}MNIST}{46}{subsection.7.4.1}%
+\contentsline {subsection}{\numberline {7.4.2}KDDCup99}{47}{subsection.7.4.2}%
+\contentsline {paragraph}{Observations.}{47}{section*.19}%
+\contentsline {section}{\numberline {7.5}Aggregate Findings Across the Grid}{47}{section.7.5}%
+\contentsline {chapter}{\numberline {8}Comparative Analysis}{49}{chapter.8}%
+\contentsline {section}{\numberline {8.1}Privacy}{49}{section.8.1}%
+\contentsline {section}{\numberline {8.2}Computational Complexity}{50}{section.8.2}%
+\contentsline {section}{\numberline {8.3}Communication Complexity}{50}{section.8.3}%
+\contentsline {section}{\numberline {8.4}Robustness and Engineering Trade-Offs}{51}{section.8.4}%
+\contentsline {section}{\numberline {8.5}Scheme-versus-Scheme Accuracy Comparison}{52}{section.8.5}%
+\contentsline {chapter}{\numberline {9}Conclusion and Future Work}{53}{chapter.9}%
+\contentsline {section}{\numberline {9.1}Summary of the Thesis}{53}{section.9.1}%
+\contentsline {section}{\numberline {9.2}Limitations and Future Work}{54}{section.9.2}%

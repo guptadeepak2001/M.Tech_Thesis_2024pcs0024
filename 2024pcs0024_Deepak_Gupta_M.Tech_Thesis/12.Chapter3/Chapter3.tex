@@ -1,0 +1,29 @@
+\chapter{Literature Survey}
+\label{Literature:chap:chap3}
+\graphicspath{{12.Chapter3/Images/}}
+
+\section{Robust Aggregation Rules}
+\label{sec:lit-aggreg}
+
+The first family of defences keeps FedAvg's high-level shape and only swaps out the mean for an estimator that can survive a few adversarial inputs. Krum, and its multi-update cousin Multi-Krum~\cite{blanchard2017machine}, pick the updates that are close to many of their neighbours; this needs plaintext pairwise distances and costs $\mathcal{O}(N^2d)$. Coordinate-wise median and trimmed-mean~\cite{yin2018byzantine} are cheaper at $\mathcal{O}(Nd\log N)$, but their guarantees lean on IID-style assumptions, and those assumptions get shaky under label skew where the honest distribution along a single coordinate can already be multi-modal. Bulyan~\cite{guerraoui2018hidden} layers Krum-style selection on top of trimmed averaging; the robustness goes up, but the requirement of plaintext access and the constraint on $f$ relative to $N$ both stay.
+
+The reason these techniques do not slot straight into a PPFL pipeline is simple. The server in PPFL is not allowed to compute distances, medians, or coordinate-wise trims on hidden vectors --- doing any of that would mean decrypting the updates first.
+
+\section{Detection-Based Defences}
+\label{sec:lit-detect}
+
+A second family does not modify aggregation directly; instead it tries to detect the malicious clients first and drop them before averaging. Auror~\cite{shen2016auror} clusters the update features and flags the smaller clusters as suspicious; this falls apart fairly quickly once non-IID honest clients themselves form several clusters. FL-Trust~\cite{cao2021fltrust} scores plaintext updates against a server-side root gradient and is in spirit the closest plaintext analogue of FIP-FL, but again it assumes that the server can read every gradient. PEFL~\cite{liu2021privacy} moves correlation scoring into the encrypted setting, although reported robustness is on the weaker side at high attack rates and non-IID partitions~\cite{yazdinejad2024robust}. FoolsGold~\cite{fung2020limitations} catches colluding sybils via historical similarity, while ShieldFL~\cite{ma2022shieldfl} introduces a helper-assisted secure protocol for detection over encrypted gradients.
+
+The common thread is that stronger detection has so far been bought with either plaintext access, an extra trusted entity, or noticeably heavier communication. FIP-FL is aimed at the gap in the middle: keep the per-client update encrypted, stay away from a new trust anchor, and reveal at most one scalar per client.
+
+\section{Auditor-Based PPFL Baseline}
+\label{sec:lit-auditor}
+
+The single most important baseline for this thesis is the auditor-based scheme of Yazdinejad et al.~\cite{yazdinejad2024robust}. They place a trusted auditor between the clients and the aggregation server; the auditor decrypts cluster-level summaries of the incoming updates, fits a Gaussian mixture model on a low-dimensional projection, and uses Mahalanobis distance to screen out the outliers before the surviving updates are passed along for homomorphic aggregation.
+
+The empirical results are good: roughly $96.5\%$ target-class accuracy on MNIST non-IID under a $50\%$ targeted label-flipping attack. The issues with this baseline are not really empirical, they are structural. The auditor is one more thing the system must trust, the covariance inversion is $\mathcal{O}(d^3)$, and the cluster statistics that the auditor decrypts leak structural information about the client population. These are exactly the cracks that FIP-FL is designed to seal.
+
+\section{Positioning of FIP-FL}
+\label{sec:lit-position}
+
+Against this backdrop, FIP-FL differs from prior work along four axes. The individual updates stay encrypted; no external auditor or helper is introduced; the distributional clustering step is replaced by a geometric alignment check against one trusted reference direction; and the verifier work stays linear in $d$. Stated as comparisons --- against plaintext robust aggregation, FIP-FL preserves PPFL privacy; against auditor-based PPFL, it removes the decrypted cluster statistics and drops the cubic Mahalanobis step; against root-gradient detection, it does the alignment score homomorphically. The next chapter sets up the cryptographic and statistical primitives that the design needs.

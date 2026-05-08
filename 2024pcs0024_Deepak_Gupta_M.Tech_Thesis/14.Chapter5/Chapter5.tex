@@ -1,0 +1,284 @@
+\chapter{Proposed Framework: FIP-FL}
+\label{FIPFL:chap:chap5}
+\graphicspath{{14.Chapter5/Images/}}
+
+\newcommand{\FIPAlgorithmDiagramPage}[1]{%
+\clearpage
+\includepdf[pages=1,pagecommand={\thispagestyle{empty}},width=\paperwidth,height=\paperheight,keepaspectratio]{14.Chapter5/Images/#1}%
+\clearpage
+}
+
+\newcommand{\FIPArchitectureDiagramPage}{%
+\clearpage
+\refstepcounter{figure}%
+\label{fig:fip-architecture}%
+\addcontentsline{lof}{figure}{\protect\numberline{\thefigure}Geometric architecture of the FIP-FL protocol.}%
+\includepdf[pages=1,pagecommand={\thispagestyle{empty}},width=\paperwidth,height=\paperheight,keepaspectratio]{14.Chapter5/Images/FIP_PPFL_geometric_architecture_only.pdf}%
+\clearpage
+}
+
+\section{System Architecture}
+\label{sec:fip-arch}
+
+FIP-FL is built around four logical roles: the $N$ clients, an Aggregation Server, a FIP Verifier, and a Trusted Key Authority (or TKA). Figure~\ref{fig:fip-architecture} sketches the single-round privacy-preserving pipeline. The clients put their Paillier ciphertexts on the wire, the Verifier turns each ciphertext into one alignment score, only the accepted ciphertexts make it to the aggregation server, and the TKA touches at most scalar scores or aggregate updates --- never an individual plaintext gradient.
+
+\FIPArchitectureDiagramPage
+
+This way of cutting the system keeps each role's responsibility narrow. The clients train locally and encrypt; the Verifier scores and filters; the server averages whatever survives the audit; and the TKA does only the decryptions that the protocol explicitly asks for. The Verifier itself is allowed to look at the encrypted updates and the plaintext reference direction $\mathbf{R}^{(t)}$, but it is never given an individual plaintext gradient. The TKA, on the other side, decrypts the scalar FIP scores and the aggregate updates, but it does not see the audit logic at all.
+
+\section{System Setup and Key Distribution}
+\label{sec:fip-setup}
+
+The setup phase is run exactly once, before round~1 starts. Algorithm~\ref{alg:fip-ppfl-init} keeps the three kinds of state apart on purpose. The cryptographic state is the TKA's job, the model state begins from a clean global model on the server, and the geometric state --- the unit-norm reference direction --- is derived from a small piece of public bootstrap data and stored at the Verifier. From round~2 onwards this same reference direction is refreshed from the accepted aggregate updates rather than from any new public data.
+
+\FIPAlgorithmDiagramPage{Algorithm_1_FIP_PPFL_Thesis_Geometric_Diagram_v4.pdf}
+
+\begin{algorithm}[H]
+\caption{FIP-FL System Initialization and Reference Bootstrapping}
+\label{alg:fip-ppfl-init}
+\begin{algorithmic}[1]
+\Require Number of clients $N$, model $f_{\boldsymbol{\theta}}$, public bootstrap set $\mathcal{D}_{\text{init}}$, security parameter $\lambda$, fixed-point scale $s$
+\Ensure Registered clients, Paillier keys, initial global model $\boldsymbol{\theta}^{(0)}$, trusted reference direction $\mathbf{g}_{\text{ref}}^{(0)}$
+
+\Statex \textbf{Key generation and registration}
+\State $(pk, sk) \gets \textsc{PaillierKeyGen}(1^{\lambda})$ at the Trusted Key Authority
+\State TKA keeps $sk$ sealed and releases only $pk$ to the clients and the FIP-FL server
+\For{$i \gets 1$ \textbf{to} $N$}
+    \State Register client $C_i$ and assign anonymous tag $\text{TagID}_i$
+    \State Send $(pk, s)$ to client $C_i$
+\EndFor
+
+\Statex \textbf{Model and verifier initialisation}
+\State Initialise global model parameters $\boldsymbol{\theta}^{(0)} \gets \mathbf{0}$
+\State Broadcast $\boldsymbol{\theta}^{(0)}$ to all registered clients
+\State Initialise encrypted-update table $\mathcal{U}^{(0)} \gets \emptyset$
+
+\Statex \textbf{Reference bootstrapping}
+\State Compute the trusted bootstrap gradient on public data:
+\State $\widetilde{\mathbf{g}}_{\text{ref}}^{(0)} \gets \nabla_{\boldsymbol{\theta}}\mathcal{L}\!\left(f_{\boldsymbol{\theta}};\mathcal{D}_{\text{init}}\right)\big|_{\boldsymbol{\theta}=\boldsymbol{\theta}^{(0)}}$
+\State Normalise the reference direction:
+\State $\mathbf{g}_{\text{ref}}^{(0)} \gets \widetilde{\mathbf{g}}_{\text{ref}}^{(0)} / \max\!\left(\left\|\widetilde{\mathbf{g}}_{\text{ref}}^{(0)}\right\|_{2}, \varepsilon\right)$
+\State Store $\mathbf{g}_{\text{ref}}^{(0)}$ at the FIP Verifier for round~$1$
+\end{algorithmic}
+\end{algorithm}
+
+The public bootstrap set plays a role at exactly one point in the protocol: it gives us $\mathbf{g}_{\text{ref}}^{(0)}$ at the zero model. From round~$t\ge 1$ onwards we just call this reference direction $\mathbf{R}^{(t)}$.
+
+\section{Per-Round Protocol}
+\label{sec:fip-round}
+
+Once setup is done, every round $t\ge 1$ goes through the same five steps that the SenSys poster lists --- encrypted gradient, FIP score, direction filter, magnitude window, secure aggregation, and reference refresh.
+
+\subsection{Phase I: Local Training and Encrypted Update Generation}
+\label{sec:fip-phaseI}
+
+In Phase~I, each client runs $E$ epochs of mini-batch SGD on its own shard, averages the gradients, flattens the weight and bias parameters into a single $d$-dimensional vector, encrypts each coordinate under Paillier, and ships the resulting ciphertext vector off to the Verifier. Algorithm~\ref{alg:fip-client-submit} writes out the honest version of this; a malicious client tampers with its labels before this step ever begins, so its arithmetic on the device is the same.
+
+\FIPAlgorithmDiagramPage{Algorithm_2_FIP_PPFL_Client_Training_Geometric_Diagram_v2.pdf}
+
+\begin{algorithm}[H]
+\caption{Client-Side Local Training and Encrypted Gradient Submission}
+\label{alg:fip-client-submit}
+\begin{algorithmic}[1]
+\Require Client $C_i$ with data $\mathcal{D}_i$, round model $\boldsymbol{\theta}^{(t)}$, public key $pk$, scale $s$, epochs $E$, batch size $B$, learning rate $\eta$
+\Ensure Encrypted submission $\mathcal{M}_i^{(t)}$
+
+\State $\boldsymbol{\theta}_{i} \gets \boldsymbol{\theta}^{(t)}$
+\State $\mathbf{g}_{i}^{(t)} \gets \mathbf{0}$, $m_i \gets 0$
+\For{$e \gets 1$ \textbf{to} $E$}
+    \ForAll{mini-batches $\mathcal{B} \subset \mathcal{D}_i$ of size $B$}
+        \State $\mathbf{h} \gets \nabla_{\boldsymbol{\theta}}\mathcal{L}\!\left(f_{\boldsymbol{\theta}_{i}};\mathcal{B}\right)$
+        \State $\mathbf{g}_{i}^{(t)} \gets \mathbf{g}_{i}^{(t)} + \mathbf{h}$, $m_i \gets m_i + 1$
+        \State $\boldsymbol{\theta}_{i} \gets \boldsymbol{\theta}_{i} - \eta \mathbf{h}$
+    \EndFor
+\EndFor
+\State $\mathbf{g}_{i}^{(t)} \gets \mathbf{g}_{i}^{(t)} / \max(m_i,1)$
+\State Flatten $\mathbf{g}_{i}^{(t)}$ into coordinates $\left(g_{i,1}^{(t)},\ldots,g_{i,d}^{(t)}\right)$
+\For{$k \gets 1$ \textbf{to} $d$}
+    \State $\widehat{g}_{i,k}^{(t)} \gets \textsc{Encode}_{s}\!\left(g_{i,k}^{(t)}\right)$
+    \State $[\![g_{i,k}^{(t)}]\!] \gets \textsc{Enc}_{pk}\!\left(\widehat{g}_{i,k}^{(t)}\right)$
+\EndFor
+\State $\mathcal{M}_i^{(t)} \gets \left(\text{TagID}_i,\{[\![g_{i,k}^{(t)}]\!]\}_{k=1}^{d}\right)$
+\State Send $\mathcal{M}_i^{(t)}$ to the FIP Verifier
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Phase II: Homomorphic FIP Score Computation}
+\label{sec:fip-phaseII}
+
+In Phase~II, the Verifier forms the projection of the client update onto $\mathbf{R}^{(t)}$ \emph{while the update itself is still in ciphertext form}. The Paillier identities for plaintext-scalar multiplication and ciphertext addition take care of the inner product. After this is done, only the scalar $s_i^{(t)}=\langle \mathbf{g}_i^{(t)},\mathbf{R}^{(t)}\rangle$ ever gets handed to the TKA for decryption; the individual coordinates of $\mathbf{g}_i^{(t)}$ stay sealed. Algorithm~\ref{alg:fip-score} writes this out step by step.
+
+\FIPAlgorithmDiagramPage{Algorithm_3_FIP_PPFL_Homomorphic_Score_Geometric_Diagram_v2.pdf}
+
+\begin{algorithm}[H]
+\caption{Homomorphic Functional Inner Product Score Computation}
+\label{alg:fip-score}
+\begin{algorithmic}[1]
+\Require Encrypted submissions $\mathcal{U}^{(t)}$, reference $\mathbf{R}^{(t)}$, public key $pk$, secret key $sk$ held by TKA, scale $s$
+\Ensure FIP score map $\mathcal{S}^{(t)}$
+
+\State $\mathcal{S}^{(t)} \gets \emptyset$
+\State Encode reference coordinates $\widehat{R}_{k}^{(t)} \gets \textsc{Encode}_{s}\!\left(R_{k}^{(t)}\right)$ for $k=1,\ldots,d$
+\ForAll{$\left(\text{TagID}_i,\{[\![g_{i,k}^{(t)}]\!]\}_{k=1}^{d}\right) \in \mathcal{U}^{(t)}$}
+    \State $[\![\widehat{s}_{i}^{(t)}]\!] \gets \textsc{Enc}_{pk}(0)$
+    \For{$k \gets 1$ \textbf{to} $d$}
+        \State $[\![\widehat{s}_{i}^{(t)}]\!] \gets [\![\widehat{s}_{i}^{(t)}]\!] \cdot \left([\![g_{i,k}^{(t)}]\!]\right)^{\widehat{R}_{k}^{(t)}} \bmod n^{2}$
+    \EndFor
+    \State Send $[\![\widehat{s}_{i}^{(t)}]\!]$ to TKA for scalar decryption
+    \State $\widehat{s}_{i}^{(t)} \gets \textsc{Dec}_{sk}\!\left([\![\widehat{s}_{i}^{(t)}]\!]\right)$
+    \State $s_i^{(t)} \gets \textsc{Decode}_{s^{2}}\!\left(\widehat{s}_{i}^{(t)}\right)$
+    \State $\mathcal{S}^{(t)}[\text{TagID}_i] \gets s_i^{(t)}$
+\EndFor
+\State \Return $\mathcal{S}^{(t)}$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Phase III: Two-Stage Geometric Audit}
+\label{sec:fip-phaseIII}
+
+The audit is, by design, only two stages deep --- there is no third stage in the thesis pipeline. Stage one is the \emph{direction filter}: any non-positive FIP score is rejected immediately, because such a score means the client is pushing against the reference direction. Stage two is the \emph{magnitude window}: among the surviving positive scores, only those that satisfy $\tau_{\min}^{(t)} \le s_i^{(t)} \le \tau_{\max}^{(t)}$ are accepted. The lower edge of the window is what catches the suspiciously weak but technically positive updates, and the upper edge is what catches the cases that look aligned but are simply too loud. Algorithm~\ref{alg:fip-two-stage-audit} contains the full procedure.
+
+\FIPAlgorithmDiagramPage{Algorithm_4_FIP_PPFL_Two_Stage_Audit_Geometric_Diagram_v2.pdf}
+
+\begin{algorithm}[H]
+\caption{Two-Stage Geometric Audit for Malicious Client Detection}
+\label{alg:fip-two-stage-audit}
+\begin{algorithmic}[1]
+\Require FIP scores $\mathcal{S}^{(t)}$, encrypted submissions $\mathcal{U}^{(t)}$, direction threshold $\epsilon_{\text{dir}}$, MAD multiplier $\gamma_{\text{mad}}$, floor map $\alpha(\rho)$, stability floor $\varepsilon$
+\Ensure Accepted encrypted set $\mathcal{A}^{(t)}$, rejected tag set $\mathcal{D}^{(t)}$
+
+\State $\mathcal{P}^{(t)} \gets \emptyset$, $\mathcal{D}^{(t)} \gets \emptyset$
+\ForAll{$\left(\text{TagID}_i,s_i^{(t)}\right) \in \mathcal{S}^{(t)}$}
+    \If{$s_i^{(t)} \le \epsilon_{\text{dir}}$}
+        \State $\mathcal{D}^{(t)} \gets \mathcal{D}^{(t)} \cup \{(\text{TagID}_i,\textsc{Direction})\}$
+    \Else
+        \State $\mathcal{P}^{(t)} \gets \mathcal{P}^{(t)} \cup \{\text{TagID}_i\}$
+    \EndIf
+\EndFor
+\If{$\mathcal{P}^{(t)} = \emptyset$}
+    \State \Return $\emptyset,\mathcal{D}^{(t)}$
+\EndIf
+\State $\mathcal{X}^{(t)} \gets \{s_i^{(t)} : \text{TagID}_i \in \mathcal{P}^{(t)}\}$
+\State $\mu^{(t)} \gets \textsc{Median}\!\left(\mathcal{X}^{(t)}\right)$
+\State $\text{MAD}^{(t)} \gets \max\!\left(\textsc{Median}\!\left(\{|x-\mu^{(t)}|:x\in\mathcal{X}^{(t)}\}\right),\varepsilon\right)$
+\State $\rho^{(t)} \gets \frac{|\mathcal{D}^{(t)}|+\left|\{i\in\mathcal{P}^{(t)}: |s_i^{(t)}-\mu^{(t)}|>\gamma_{\text{mad}}\text{MAD}^{(t)}\}\right|}{|\mathcal{S}^{(t)}|}$
+\State $\tau_{\min}^{(t)} \gets \alpha\!\left(\rho^{(t)}\right)\mu^{(t)}$
+\State $\tau_{\max}^{(t)} \gets \mu^{(t)}+\gamma_{\text{mad}}\text{MAD}^{(t)}$
+\State $\mathcal{A}^{(t)} \gets \emptyset$
+\ForAll{$\text{TagID}_i \in \mathcal{P}^{(t)}$}
+    \If{$\tau_{\min}^{(t)} \le s_i^{(t)} \le \tau_{\max}^{(t)}$}
+        \State $\mathcal{A}^{(t)} \gets \mathcal{A}^{(t)} \cup \{\mathcal{U}^{(t)}[\text{TagID}_i]\}$
+    \Else
+        \State $\mathcal{D}^{(t)} \gets \mathcal{D}^{(t)} \cup \{(\text{TagID}_i,\textsc{Magnitude})\}$
+    \EndIf
+\EndFor
+\State \Return $\mathcal{A}^{(t)},\mathcal{D}^{(t)}$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Phase IV: Secure Aggregation}
+\label{sec:fip-phaseIV}
+
+Phase~IV is short. The ciphertexts that the audit rejected are simply dropped; they are never decrypted at all. Whatever survives is folded into one pooled encrypted sum, and only that sum is later opened.
+
+\subsection{Phase V: Reference Update and Model Distribution}
+\label{sec:fip-phaseV}
+
+In Phase~V the model is moved by the averaged accepted gradient, and the reference direction is refreshed through an exponential moving average with momentum $\beta$. The refresh is followed by a normalisation step, which is what guarantees that the FIP scores in the next round are still directional rather than dominated by drift in $\|\mathbf{R}\|$. There is one corner case worth calling out: if the audit rejects every client in a round, the model and the reference are simply held unchanged for the next round. Algorithm~\ref{alg:fip-aggregation-reference} combines the secure aggregation step, the model update, and the reference refresh in one block.
+
+\FIPAlgorithmDiagramPage{Algorithm_5_FIP_PPFL_Secure_Aggregation_Geometric_Diagram_v3.pdf}
+
+\begin{algorithm}[H]
+\caption{Secure Aggregation and Momentum-Based Reference Update}
+\label{alg:fip-aggregation-reference}
+\begin{algorithmic}[1]
+\Require Accepted encrypted set $\mathcal{A}^{(t)}$, model $\boldsymbol{\theta}^{(t)}$, reference $\mathbf{R}^{(t)}$, public key $pk$, secret key $sk$ held by TKA, scale $s$, learning rate $\eta$, momentum $\beta$, stability floor $\varepsilon$
+\Ensure Updated model $\boldsymbol{\theta}^{(t+1)}$, updated reference $\mathbf{R}^{(t+1)}$
+
+\If{$\mathcal{A}^{(t)}=\emptyset$}
+    \State $\boldsymbol{\theta}^{(t+1)} \gets \boldsymbol{\theta}^{(t)}$, $\mathbf{R}^{(t+1)} \gets \mathbf{R}^{(t)}$
+    \State Broadcast $\boldsymbol{\theta}^{(t+1)}$ and keep the previous reference
+    \State \Return $\boldsymbol{\theta}^{(t+1)},\mathbf{R}^{(t+1)}$
+\EndIf
+\State $m \gets |\mathcal{A}^{(t)}|$
+\For{$k \gets 1$ \textbf{to} $d$}
+    \State $[\![\widehat{G}_{k}^{(t)}]\!] \gets \textsc{Enc}_{pk}(0)$
+    \ForAll{$\left(\text{TagID}_i,\{[\![g_{i,\ell}^{(t)}]\!]\}_{\ell=1}^{d}\right) \in \mathcal{A}^{(t)}$}
+        \State $[\![\widehat{G}_{k}^{(t)}]\!] \gets [\![\widehat{G}_{k}^{(t)}]\!] \cdot [\![g_{i,k}^{(t)}]\!] \bmod n^{2}$
+    \EndFor
+    \State Send $[\![\widehat{G}_{k}^{(t)}]\!]$ to TKA for aggregate decryption
+    \State $\widehat{G}_{k}^{(t)} \gets \textsc{Dec}_{sk}\!\left([\![\widehat{G}_{k}^{(t)}]\!]\right)$
+    \State $g_{\text{global},k}^{(t)} \gets \textsc{Decode}_{s}\!\left(\widehat{G}_{k}^{(t)}\right)/m$
+\EndFor
+\State $\boldsymbol{\theta}^{(t+1)} \gets \boldsymbol{\theta}^{(t)}-\eta\mathbf{g}_{\text{global}}^{(t)}$
+\State $\widetilde{\mathbf{R}}^{(t+1)} \gets \beta\mathbf{R}^{(t)}+(1-\beta)\mathbf{g}_{\text{global}}^{(t)}$
+\State $\mathbf{R}^{(t+1)} \gets \widetilde{\mathbf{R}}^{(t+1)} / \max\!\left(\left\|\widetilde{\mathbf{R}}^{(t+1)}\right\|_{2},\varepsilon\right)$
+\State Store $\mathbf{R}^{(t+1)}$ at the FIP Verifier and broadcast $\boldsymbol{\theta}^{(t+1)}$
+\State \Return $\boldsymbol{\theta}^{(t+1)},\mathbf{R}^{(t+1)}$
+\end{algorithmic}
+\end{algorithm}
+
+\section{Theoretical Analysis}
+\label{sec:fip-theory}
+
+The three theorems collected below match, one to one, the four design targets stated in Section~4.6 (privacy, Byzantine resilience, and convergence; the efficiency target is a complexity statement and is read off directly from the algorithms above).
+
+\subsection{Gradient Privacy}
+
+\begin{theorem}[Gradient Privacy]
+\label{thm:fip-privacy}
+In every round $t$, the FIP Verifier reveals exactly one scalar per client, namely the projection $s_i^{(t)} = \langle \mathbf{g}_i^{(t)}, \mathbf{R}^{(t)} \rangle \in \mathbb{R}$. For a gradient of dimension $d \gg 1$, recovering $\mathbf{g}_i^{(t)}$ from $s_i^{(t)}$ is information-theoretically impossible: the linear system $\mathbf{R}^{(t)\top}\mathbf{g}_i^{(t)} = s_i^{(t)}$ is under-determined and admits a $(d-1)$-dimensional affine solution space. Equivalently, the mutual information satisfies $I(\mathbf{g}_i^{(t)}; s_i^{(t)}) \le H(s_i^{(t)}) \ll H(\mathbf{g}_i^{(t)})$.
+\end{theorem}
+
+\begin{proof}
+The FIP Verifier's only operation on ciphertext $[\![\mathbf{g}_i^{(t)}]\!]$ is the homomorphic inner product of \eqref{eq:fip-homo}, which yields $[\![s_i^{(t)}]\!]$. Given $s_i^{(t)}$ and $\mathbf{R}^{(t)}$, the preimage of $\mathbf{g}\mapsto\langle\mathbf{g},\mathbf{R}^{(t)}\rangle$ is a $(d-1)$-dimensional affine hyperplane. Gradients differing by a vector orthogonal to $\mathbf{R}^{(t)}$ are indistinguishable from the scalar alone, and the data-processing inequality gives $I(\mathbf{g}_i^{(t)}; s_i^{(t)}) \le H(s_i^{(t)}) \ll H(\mathbf{g}_i^{(t)})$.
+\end{proof}
+
+\subsection{Attack Resilience}
+
+\begin{theorem}[Attack Resilience]
+\label{thm:fip-security}
+Any malicious update $\mathbf{g}_{\text{adv}}$ accepted by the FIP-FL filter in round $t$ must satisfy simultaneously
+\begin{align}
+    \langle \mathbf{g}_{\text{adv}}, \mathbf{R}^{(t)} \rangle &> 0 & &\text{(direction constraint)}, \\
+    \tau_{\min}^{(t)} \le \langle \mathbf{g}_{\text{adv}}, \mathbf{R}^{(t)} \rangle &\le \tau_{\max}^{(t)} & &\text{(magnitude constraint)},
+\end{align}
+where $\tau_{\min}^{(t)}$ and $\tau_{\max}^{(t)}$ are computed from the round-wise positive-score distribution. The two constraints jointly rule out direction-reversal, scaling-to-zero, and destabilising large-norm attacks while keeping the audit independent of any external auditor.
+\end{theorem}
+
+\begin{proof}
+The audit applies the direction check first and the $\tau_{\min}^{(t)}$/$\tau_{\max}^{(t)}$ magnitude window second; an adversary that fails either of the two clauses is dropped. Three concrete adversarial recipes line up with the three failure modes. A direct poisoning gradient of the shape $\mathbf{g}_{\text{adv}} \approx -\mathbf{g}_{\text{honest}}$ gives a non-positive score and is killed by stage one. A near-zero scaled update produces a positive but tiny score that falls under $\tau_{\min}^{(t)}$. A destabilising large-norm update gives an aligned score that overshoots $\tau_{\max}^{(t)} = \mu^{(t)} + 5\cdot\text{MAD}^{(t)}$.
+\end{proof}
+
+\subsection{Convergence Guarantee}
+
+\begin{theorem}[Descent under $L$-Smoothness]
+\label{thm:fip-convergence}
+Let $F(\mathbf{w})$ be $L$-smooth and let $\Delta_{\text{global}}^{(t)}$ be the mean of the accepted updates in round $t$. If the accepted aggregate is descent-aligned with the true gradient,
+\begin{equation}
+    \langle \nabla F(\mathbf{w}^{(t)}),\, \Delta_{\text{global}}^{(t)} \rangle > 0,
+\end{equation}
+then any learning rate
+\begin{equation}
+    0 < \eta < \frac{2\langle \nabla F(\mathbf{w}^{(t)}),\, \Delta_{\text{global}}^{(t)} \rangle}{L\|\Delta_{\text{global}}^{(t)}\|_2^2}
+\end{equation}
+gives a strict one-round loss decrease:
+\begin{equation}
+    F(\mathbf{w}^{(t+1)}) < F(\mathbf{w}^{(t)}).
+\end{equation}
+Consequently, if this alignment holds in expectation over accepted rounds, the expected global loss decreases monotonically.
+\end{theorem}
+
+\begin{proof}
+Starting from the $L$-smoothness descent lemma we get
+\begin{equation}
+    F(\mathbf{w}^{(t)}-\eta\Delta_{\text{global}}^{(t)})
+    \le
+    F(\mathbf{w}^{(t)})
+    -\eta\langle\nabla F(\mathbf{w}^{(t)}),\Delta_{\text{global}}^{(t)}\rangle
+    +\frac{L\eta^2}{2}\|\Delta_{\text{global}}^{(t)}\|_2^2 .
+\end{equation}
+The alignment hypothesis makes the linear term strictly negative, and the bound on $\eta$ keeps the quadratic term from cancelling it. So the right-hand side is strictly below $F(\mathbf{w}^{(t)})$ whenever the stated $\eta$ window holds. What the FIP-FL filter actually does is push the system into precisely the region where this hypothesis is plausible: only updates with positive reference projection and bounded scalar magnitude survive into $\Delta_{\text{global}}^{(t)}$. Importantly, the theorem does \emph{not} assume that the reference direction is equal to the true gradient; it just states the descent inequality that the accepted aggregate must obey on average.
+\end{proof}
+
+What these three results give us is the trio of properties that the experiments later in the thesis are meant to verify. The full gradient should stay hidden. Harmful or over-scaled projections should be filtered out. And the surviving aggregate should retain the descent orientation that the smoothness argument needs.
